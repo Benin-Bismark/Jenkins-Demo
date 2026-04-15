@@ -1,6 +1,6 @@
 pipeline {
 
-    agent any
+    agent    agent { label 'java-build-agent' }
 
     // ----------------------------------------------------------
     // SECURE CREDENTIALS & ENVIRONMENT VARIABLES
