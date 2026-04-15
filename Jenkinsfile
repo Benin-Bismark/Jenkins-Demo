@@ -8,10 +8,12 @@ pipeline {
     // never hardcoded here. Jenkins injects it at runtime.
     // ----------------------------------------------------------
     environment {
-        APP_NAME       = 'Jenkins-Demo'
-        SONAR_HOST_URL = 'http://localhost:9000'
-        SONAR_TOKEN    = credentials('sonarqube-token')
-    }
+            APP_NAME            = 'Jenkins-Demo'
+            SONAR_HOST_URL      = 'http://localhost:9000'
+            SONAR_TOKEN         = credentials('sonarqube-token')
+            TEAMS_WEBHOOK       = credentials('teams-webhook-url')
+            NOTIFICATION_EMAIL  = credentials('notification-email')
+        }
 
     options {
         // Fail build if it runs longer than 30 minutes
@@ -97,18 +99,105 @@ pipeline {
     // ----------------------------------------------------------
     // NOTIFICATIONS - fires after all stages complete
     // ----------------------------------------------------------
-    post {
-        success {
-            echo "BUILD PASSED - ${env.JOB_NAME} #${env.BUILD_NUMBER}"
-        }
-        failure {
-            echo "BUILD FAILED - ${env.JOB_NAME} #${env.BUILD_NUMBER}"
-            mail to: 'team@example.com',
-                 subject: "FAILED: ${env.JOB_NAME} #${env.BUILD_NUMBER}",
-                 body: "Build failed. Check console: ${env.BUILD_URL}"
-        }
-        unstable {
-            echo "BUILD UNSTABLE - some tests failed"
-        }
-    }
-}
+   // ==========================================================
+       // ASSIGNMENT 7: NOTIFICATIONS
+       // The post block runs after all stages complete.
+       // Different notification channels fire based on build result.
+       // Credentials are injected securely - never hardcoded.
+       // ==========================================================
+       post {
+
+           // ------------------------------------------------------
+           // ALWAYS: runs regardless of build result
+           // ------------------------------------------------------
+           always {
+               echo "Pipeline finished. Status: ${currentBuild.currentResult}"
+               echo "Duration: ${currentBuild.durationString}"
+           }
+
+           // ------------------------------------------------------
+           // SUCCESS: Slack green message only
+           // ------------------------------------------------------
+           success {
+               echo "BUILD PASSED - ${env.JOB_NAME} #${env.BUILD_NUMBER}"
+
+               // SLACK NOTIFICATION
+               // Requires: Slack Notification Plugin
+               // Webhook URL stored securely in credentials manager
+               slackSend(
+                   color: 'good',
+                   message: """
+                       *BUILD PASSED* :white_check_mark:
+                       *Job:* ${env.JOB_NAME}
+                       *Build:* #${env.BUILD_NUMBER}
+                       *Duration:* ${currentBuild.durationString}
+                       *Console:* ${env.BUILD_URL}console
+                   """.stripIndent()
+               )
+           }
+
+           // ------------------------------------------------------
+           // FAILURE: Slack + Teams + Email
+           // ------------------------------------------------------
+           failure {
+               echo "BUILD FAILED - ${env.JOB_NAME} #${env.BUILD_NUMBER}"
+
+               // SLACK - red failure message
+               slackSend(
+                   color: 'danger',
+                   message: """
+                       *BUILD FAILED* :x:
+                       *Job:* ${env.JOB_NAME}
+                       *Build:* #${env.BUILD_NUMBER}
+                       *Duration:* ${currentBuild.durationString}
+                       *Console:* ${env.BUILD_URL}console
+                   """.stripIndent()
+               )
+
+               // MICROSOFT TEAMS - fires on failure only
+               // Requires: Office 365 Connector Plugin
+               office365ConnectorSend(
+                   webhookUrl: "${env.TEAMS_WEBHOOK}",
+                   status: 'FAILED',
+                   color: '#FF0000',
+                   message: "Build **#${env.BUILD_NUMBER}** of **${env.JOB_NAME}** FAILED. [View Console](${env.BUILD_URL}console)"
+               )
+
+               // EMAIL - HTML email with last 50 log lines
+               // Requires: Email Extension Plugin
+               emailext(
+                   subject: "BUILD FAILED: ${env.JOB_NAME} #${env.BUILD_NUMBER}",
+                   to: "${env.NOTIFICATION_EMAIL}",
+                   mimeType: 'text/html',
+                   body: """
+                       <h2 style="color:red;">Build Failed</h2>
+                       <table style="border-collapse:collapse;">
+                           <tr><td><b>Job:</b></td><td>${env.JOB_NAME}</td></tr>
+                           <tr><td><b>Build:</b></td><td>#${env.BUILD_NUMBER}</td></tr>
+                           <tr><td><b>Duration:</b></td><td>${currentBuild.durationString}</td></tr>
+                           <tr><td><b>Console:</b></td>
+                           <td><a href="${env.BUILD_URL}console">Click here</a></td></tr>
+                       </table>
+                       <h3>Last 50 lines of build log:</h3>
+                       <pre>${currentBuild.rawBuild.getLog(50).join('\n')}</pre>
+                   """
+               )
+           }
+
+           // ------------------------------------------------------
+           // UNSTABLE: some tests failed - Slack yellow warning
+           // ------------------------------------------------------
+           unstable {
+               echo "BUILD UNSTABLE - some tests failed"
+
+               slackSend(
+                   color: 'warning',
+                   message: """
+                       *BUILD UNSTABLE* :warning:
+                       *Job:* ${env.JOB_NAME}
+                       *Build:* #${env.BUILD_NUMBER}
+                       Some tests failed. Check: ${env.BUILD_URL}testReport
+                   """.stripIndent()
+               )
+           }
+       }
